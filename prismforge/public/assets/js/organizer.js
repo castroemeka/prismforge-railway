@@ -8,7 +8,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const N=v=>'₦'+Math.round(Number(v)||0).toLocaleString(),D=d=>new Date(d).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}),DT=d=>new Date(d).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 const rd=(k,d)=>{try{return JSON.parse(LS[k])??d}catch{return d}},wr=(k,v)=>LS.setItem(k,JSON.stringify(v));
 const toast=m=>(window.PF&&window.PF.toast?window.PF.toast(m):alert(m));
-const API=async(u,o={})=>{const r=await fetch(u,{...o,headers:{Authorization:'Bearer '+T,'Content-Type':'application/json'}});let d={};try{d=await r.json()}catch{}if(r.status===401){LS.removeItem('prismforge_token');location.href='login.html?next=organizer.html';throw Error('auth')}if(!r.ok)throw Object.assign(Error(d.error||'Request failed'),{status:r.status});return d};
+const API=async(u,o={})=>{const r=await fetch((u.startsWith('/api')?'https://api.prismforgevote.com':'')+u,{...o,headers:{Authorization:'Bearer '+T,'Content-Type':'application/json'}});let d={};try{d=await r.json()}catch{}if(r.status===401){LS.removeItem('prismforge_token');location.href='login.html?next=organizer.html';throw Error('auth')}if(!r.ok)throw Object.assign(Error(d.error||'Request failed'),{status:r.status});return d};
 const slugify=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 const K={Active:'ok',Draft:'',Completed:'info',PAID:'ok',Paid:'ok',Failed:'bad',PENDING:'warn',Pending:'warn',Processing:'warn',FAILED:'bad',Rejected:'bad',Issued:'ok',Payment:'info',Payout:'warn'};
 const B=t=>`<span class="bd ${K[t]||''}">${esc(t)}</span>`;
