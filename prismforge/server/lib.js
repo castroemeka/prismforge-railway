@@ -15,4 +15,14 @@ const paystack = async (path, body) => {
 const ref = p => p + '_' + crypto.randomBytes(14).toString('hex');
 const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + crypto.randomBytes(2).toString('hex');
 const FEE = () => Number(process.env.SERVICE_CHARGE_PERCENT || 10);
-module.exports = { prisma, auth, pv, role, paystack, ref, slugify, FEE };
+// Cloudflare Turnstile spam check. Skipped until TURNSTILE_SECRET is set.
+const turnstile = async (req, res, next) => {
+  if (!process.env.TURNSTILE_SECRET) return next();
+  const t = String(req.body['cf-turnstile-response'] || '');
+  if (t) try {
+    const d = await (await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ secret: process.env.TURNSTILE_SECRET, response: t, remoteip: req.ip }) })).json();
+    if (d.success) return next();
+  } catch {}
+  res.status(400).json({ error: 'Please complete the security check and try again' });
+};
+module.exports = { turnstile, prisma, auth, pv, role, paystack, ref, slugify, FEE };

@@ -25,6 +25,19 @@ r.get('/voting/contestant/:id', async (q, res) => {
   if (!c || c.contest.draft || c.contest.suspended) return res.status(404).json({ error: 'Contestant not found' });
   res.json({ contestant: { id: c.id, name: c.name, bio: c.bio, photoUrl: pic(c), votes: hidden(c.contest) ? 0 : c.votes, category: c.category?.name || null }, contest: { title: c.contest.title, slug: c.contest.slug, pricePerVote: c.contest.pricePerVote, endsAt: c.contest.endsAt } });
 });
+// The 3 live contests getting the most paid votes in the last 24 hours (cached for a minute). Counts are hidden when the organizer hides the ranking.
+let trend = { at: 0, list: [] };
+r.get('/voting/trending', async (_q, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
+  if (Date.now() - trend.at < 60000) return res.json({ contests: trend.list });
+  const now = new Date(), cs = await prisma.contest.findMany({ where: { draft: false, suspended: false, startsAt: { lte: now }, endsAt: { gte: now } }, select: { id: true, slug: true, title: true, endsAt: true, hasBanner: true, liveRanking: true, contestants: { select: { id: true, votes: true } } }, take: 300 });
+  const ids = cs.flatMap(c => c.contestants.map(p => p.id));
+  const g = ids.length ? await prisma.voteTransaction.groupBy({ by: ['contestantId'], where: { status: 'PAID', createdAt: { gte: new Date(Date.now() - 864e5) }, contestantId: { in: ids } }, _sum: { quantity: true } }) : [];
+  const recent = Object.fromEntries(g.map(x => [x.contestantId, x._sum.quantity || 0]));
+  const rows = cs.map(c => ({ c, day: c.contestants.reduce((s, p) => s + (recent[p.id] || 0), 0), total: c.contestants.reduce((s, p) => s + p.votes, 0) })).sort((a, b) => b.day - a.day || b.total - a.total).slice(0, 3);
+  trend = { at: Date.now(), list: rows.map(({ c, day }) => ({ slug: c.slug, title: c.title, endsAt: c.endsAt, contestants: c.contestants.length, banner: c.hasBanner ? `/api/voting/${c.id}/banner` : null, votes24h: c.liveRanking ? day : null })) };
+  res.json({ contests: trend.list });
+});
 r.get('/voting/photo/:id', async (q, res) => {
   const c = await prisma.contestant.findUnique({ where: { id: q.params.id }, select: { photoUrl: true } });
   const m = c?.photoUrl?.match(/^data:image\/jpeg;base64,(.+)$/); if (!m) return res.sendStatus(404);

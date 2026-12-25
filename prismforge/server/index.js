@@ -10,12 +10,14 @@ const app = express();
 app.set('trust proxy', 1);
 // Cloudflare and Railway sit in front of the app. Only the real domain is served, and the visitor's real IP comes from Cloudflare.
 const APP_HOST = process.env.APP_URL ? new URL(process.env.APP_URL).host : '';
+const ORIGIN_SECRET = process.env.ORIGIN_SECRET || ''; // optional: Cloudflare adds this header, so direct hits on the Railway address are refused
 app.use((req, res, next) => {
-  if (APP_HOST && process.env.NODE_ENV === 'production' && req.get('host') !== APP_HOST && req.path !== '/api/health') return res.redirect(301, process.env.APP_URL.replace(/\/$/, '') + req.originalUrl);
+  if (ORIGIN_SECRET && req.path !== '/api/health') { const h = Buffer.from(req.get('x-origin-secret') || ''), s = Buffer.from(ORIGIN_SECRET); if (h.length !== s.length || !require('crypto').timingSafeEqual(h, s)) return res.status(403).send('Forbidden'); }
+  if (APP_HOST && process.env.NODE_ENV === 'production' && req.get('host') !== APP_HOST && req.path !== '/api/health' && req.path !== '/api/payments/webhook') return res.redirect(301, process.env.APP_URL.replace(/\/$/, '') + req.originalUrl);
   const ip = req.get('cf-connecting-ip'); if (ip) Object.defineProperty(req, 'ip', { value: ip, configurable: true });
   next();
 });
-app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], scriptSrcAttr: ["'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], fontSrc: ['https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:', 'blob:', 'https:'], connectSrc: ["'self'"], frameAncestors: ["'none'"] } } }));
+app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", 'https://challenges.cloudflare.com', 'https://static.cloudflareinsights.com'], scriptSrcAttr: ["'none'"], frameSrc: ['https://challenges.cloudflare.com'], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], fontSrc: ['https://fonts.gstatic.com'], imgSrc: ["'self'", 'data:', 'blob:', 'https:'], connectSrc: ["'self'", 'https://cloudflareinsights.com', 'https://challenges.cloudflare.com'], frameAncestors: ["'none'"] } } }));
 app.use(cors({ origin: process.env.APP_URL?.replace(/\/$/, '') || false })); // only your own site may call the API from a browser
 app.use((_q, res, next) => { res.set('Permissions-Policy', 'geolocation=(), microphone=(), payment=()'); next(); });
 app.use('/api', (_q, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -25,7 +27,7 @@ app.use('/api/voting', (req, res, next) => ['GET', 'HEAD', 'OPTIONS'].includes(r
 app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } })); // rawBody needed for Paystack webhook signatures
 
 app.get('/api/health', (_q, r) => r.json({ ok: true, app: 'Prismforge' }));
-app.get('/api/config', (_q, r) => r.json({ serviceChargePercent: Number(process.env.SERVICE_CHARGE_PERCENT || 10), termsVersion: '2026-12' }));
+app.get('/api/config', (_q, r) => r.json({ serviceChargePercent: Number(process.env.SERVICE_CHARGE_PERCENT || 10), termsVersion: '2026-12', turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '' }));
 
 ['auth','events','voting','payments','payouts','tickets','support'].forEach(n => app.use('/api', require('./routes/' + n)));
 app.use('/api', require('./routes/ai'));      // /translate and /assistant
@@ -37,3 +39,7 @@ app.use('/api', (_q, r) => r.status(404).json({ error: 'Not found' }));
 app.use((err, _q, res, _n) => { console.error(err); const s = err.status || 500; res.status(s).json({ error: s === 500 ? 'Something went wrong' : err.message }); });
 const port = process.env.PORT || 3000;
 app.listen(port, () => console.log(`Prismforge running on http://localhost:${port}`));
+// Housekeeping: abandoned checkouts older than 30 days are deleted so spam cannot fill the database
+setInterval(async () => { try { const { prisma } = require('./lib'), old = new Date(Date.now() - 30 * 864e5);
+  await prisma.voteTransaction.deleteMany({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: old } } });
+  await prisma.order.deleteMany({ where: { status: { in: ['PENDING', 'FAILED'] }, createdAt: { lt: old } } }); } catch (e) { console.error('Cleanup failed', e.message); } }, 6 * 3600000).unref();

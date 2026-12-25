@@ -52,3 +52,13 @@ window.PF={toast,TERMS,FEE,startCreate};
 $('#create-event-btn')?.addEventListener('click',startCreate);
 $$('a[href="organizer.html"].btn').forEach(a=>{if(location.pathname.endsWith('organizer.html'))a.addEventListener('click',e=>{e.preventDefault();startCreate()})});
 })();
+;(()=>{const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* Show/hide password on every password box, including ones drawn later */
+const wrap=i=>{if(i.dataset.pv)return;i.dataset.pv=1;const w=document.createElement('span');w.className='pw-wrap';i.parentNode.insertBefore(w,i);w.append(i);const b=document.createElement('button');b.type='button';b.className='pw-toggle';b.textContent='Show';b.setAttribute('aria-label','Show password');b.onclick=()=>{const s=i.type==='password';i.type=s?'text':'password';b.textContent=s?'Hide':'Show';b.setAttribute('aria-label',(s?'Hide':'Show')+' password')};w.append(b)};
+const scan=()=>document.querySelectorAll('input[type=password]').forEach(wrap);scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});
+/* Top 3 live contests by votes in the last 24 hours */
+const g=document.getElementById('trending');if(g)fetch('/api/voting/trending').then(r=>r.json()).then(d=>{const l=d.contests||[];g.innerHTML=l.map(c=>`<article class="event-card"><div class="event-img">${c.banner?`<img src="${esc(c.banner)}" alt="" loading="lazy">`:''}</div><div class="event-body"><span class="pill live">● LIVE</span><h3>${esc(c.title)}</h3><p>${c.contestants} contestants · ends ${new Date(c.endsAt).toLocaleDateString()}</p><div class="card-bottom"><strong>${c.votes24h==null?'Voting open':Number(c.votes24h).toLocaleString()+' votes today'}</strong><a href="contest.html?slug=${encodeURIComponent(c.slug)}">Vote →</a></div></div></article>`).join('')||'<div class="empty">No live contests right now. Check back soon.</div>'}).catch(()=>{g.innerHTML='<div class="empty">Could not load live contests.</div>'});
+/* Cloudflare Turnstile (spam check) on sign-up and the support form, when a site key is configured */
+fetch('/api/config').then(r=>r.json()).then(c=>{const k=c.turnstileSiteKey,f=document.getElementById('signup-form')||document.getElementById('sf');if(!k||!f)return;const d=document.createElement('div');d.className='cf-turnstile';d.dataset.sitekey=k;f.querySelector('button[type=submit],button:not([type])').before(d);const s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js';s.async=true;document.head.append(s);
+const of=window.fetch;window.fetch=async(...a)=>{const r=await of(...a);if(/auth\/register|api\/support/.test(String(a[0])))window.turnstile?.reset();return r}}).catch(()=>{});
+})();
