@@ -1,16 +1,18 @@
 const r = require('express').Router(); const crypto = require('crypto'); const { z } = require('zod'); const rl = require('express-rate-limit');
 const { prisma, auth, paystack, ref, FEE } = require('../lib');
 const CHANNELS = ['card', 'bank', 'bank_transfer', 'ussd', 'qr', 'mobile_money']; // all processed on Paystack's hosted page: card data never touches our server
-const initLimit = rl.rateLimit({ windowMs: 10 * 60000, limit: 12, message: { error: 'Too many payment attempts. Please wait a few minutes.' } });
+// Many phone users share one internet address, so the per-address limit is high and each email has its own smaller limit
+const emailLimit = rl.rateLimit({ windowMs: 10 * 60000, limit: 20, keyGenerator: req => 'email:' + String(req.body?.email || '').toLowerCase().slice(0, 254), message: { error: 'Too many payment attempts for this email. Please wait a few minutes.' } });
+const initLimit = rl.rateLimit({ windowMs: 10 * 60000, limit: 3000, message: { error: 'Too many payment attempts. Please wait a few minutes.' } });
 // A leftover localhost callback URL would send paying customers to a page that cannot open, so on a live site it is ignored.
 const cb = () => { const u = process.env.PAYSTACK_CALLBACK_URL; return u && !(process.env.NODE_ENV === 'production' && /localhost|127\.0\.0\.1/.test(u)) ? u : (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '') + '/api/payments/callback'; };
 const init = (email, amount, reference, metadata) => paystack('/transaction/initialize', { email, amount: amount * 100, currency: 'NGN', reference, callback_url: cb(), channels: CHANNELS, metadata });
 
-const checkLimit = rl.rateLimit({ windowMs: 10 * 60000, limit: 30 });
-r.post('/payments/vote/initialize', initLimit, async (req, res) => {
+const checkLimit = rl.rateLimit({ windowMs: 10 * 60000, limit: 1000 });
+r.post('/payments/vote/initialize', initLimit, emailLimit, async (req, res) => {
   const b = z.object({ contestantId: z.string().min(5).max(40), quantity: z.coerce.number().int().min(1).max(1000), email: z.email(), pf_hp: z.string().max(0).optional() }).safeParse(req.body);
   if (!b.success) return res.status(400).json({ error: 'Check the number of votes and your email' }); // "pf_hp" is a honeypot: bots fill it
-  const c = await prisma.contestant.findUnique({ where: { id: b.data.contestantId }, include: { contest: true } });
+  const c = await prisma.contestant.findUnique({ where: { id: b.data.contestantId }, include: { contest: { omit: { banner: true } } } });
   const now = new Date(); if (!c || c.contest.draft || c.contest.suspended || now < c.contest.startsAt || now > c.contest.endsAt) return res.status(400).json({ error: 'Voting is not open for this contestant' });
   const amount = c.contest.pricePerVote * b.data.quantity, reference = ref('VOTE'); // price comes from the database, never the browser
   await prisma.voteTransaction.create({ data: { reference, email: b.data.email.toLowerCase(), quantity: b.data.quantity, amount, contestantId: c.id, ip: req.ip } });

@@ -7,9 +7,18 @@ const hidden = c => !c.liveRanking && Date.now() < +new Date(c.endsAt);
 const pic = x => x.photoUrl?.startsWith('data:') ? `/api/voting/photo/${x.id}` : x.photoUrl; // uploaded photos are served separately
 const light = (c, reveal) => { const h = hidden(c) && !reveal; return { id: c.id, slug: c.slug, title: c.title, description: c.description, eventType: c.eventType, pricePerVote: c.pricePerVote, startsAt: c.startsAt, endsAt: c.endsAt, hasBanner: c.hasBanner, rankingStyle: c.rankingStyle, liveRanking: c.liveRanking, draft: c.draft, hidden: h, votes: h ? 0 : c.contestants.reduce((s, x) => s + x.votes, 0), contestantCount: c.contestants.length, categoryCount: c.categories.length }; };
 const full = c => { const h = hidden(c); const list = h ? [...c.contestants].sort((a, b) => a.name.localeCompare(b.name)) : rank(c.contestants); return { ...light(c), about: c.about, rules: c.rules, categories: c.categories.map(k => ({ id: k.id, name: k.name, description: k.description })), contestants: list.map(x => ({ id: x.id, name: x.name, bio: x.bio, photoUrl: pic(x), categoryId: x.categoryId, votes: h ? 0 : x.votes })) }; };
+// Traffic protection: contestant photos are not pulled from the database on every page load, and results are remembered for a few seconds
+const slim = { contestants: { omit: { photoUrl: true } }, categories: true };
+const memo = new Map();
+const cached = (key, make, ms = 5000) => { const hit = memo.get(key); if (hit && Date.now() < hit.until) return hit.p; if (memo.size > 1000) memo.clear(); const p = make(); memo.set(key, { p, until: Date.now() + ms }); p.catch(() => memo.delete(key)); return p; };
+const withPhotos = async c => { const [up, links] = await Promise.all([
+  prisma.contestant.findMany({ where: { contestId: c.id, photoUrl: { startsWith: 'data:' } }, select: { id: true } }),
+  prisma.contestant.findMany({ where: { contestId: c.id, photoUrl: { startsWith: 'http' } }, select: { id: true, photoUrl: true } })]);
+  const url = new Map([...up.map(x => [x.id, 'data:']), ...links.map(x => [x.id, x.photoUrl])]); // pic() turns 'data:' into a photo link
+  return c.contestants.map(x => ({ ...x, photoUrl: url.get(x.id) || null })); };
 const mask = e => { const [a, d] = String(e).split('@'); return (a[0] || '*') + '***@' + (d || ''); };
 
-r.get('/voting', async (_q, res) => res.json({ contests: (await prisma.contest.findMany({ where: { draft: false, suspended: false }, omit, include: inc, orderBy: { endsAt: 'desc' }, take: 60 })).map(c => light(c)) }));
+r.get('/voting', async (_q, res) => res.json(await cached('list', async () => ({ contests: (await prisma.contest.findMany({ where: { draft: false, suspended: false }, omit, include: slim, orderBy: { endsAt: 'desc' }, take: 60 })).map(c => light(c)) }))));
 r.get('/organizer/contests', auth, role('ORGANIZER', 'ADMIN'), async (q, res) => {
   const list = await prisma.contest.findMany({ where: { organizerId: q.user.id }, omit, include: inc, orderBy: { startsAt: 'desc' } });
   const rows = await prisma.voteTransaction.findMany({ where: { status: 'PAID', contestant: { contest: { organizerId: q.user.id } } }, select: { amount: true, contestant: { select: { contestId: true } } } });
@@ -21,9 +30,10 @@ r.get('/organizer/transactions', auth, role('ORGANIZER', 'ADMIN'), async (q, res
   res.json({ transactions: rows.map(x => ({ reference: x.reference, voter: mask(x.email), quantity: x.quantity, amount: x.amount, status: x.status, createdAt: x.createdAt, contestId: x.contestant.contest.id, contest: x.contestant.contest.title })) });
 });
 r.get('/voting/contestant/:id', async (q, res) => {
-  const c = await prisma.contestant.findUnique({ where: { id: q.params.id }, include: { contest: { omit }, category: true } });
-  if (!c || c.contest.draft || c.contest.suspended) return res.status(404).json({ error: 'Contestant not found' });
-  res.json({ contestant: { id: c.id, name: c.name, bio: c.bio, photoUrl: pic(c), votes: hidden(c.contest) ? 0 : c.votes, category: c.category?.name || null }, contest: { title: c.contest.title, slug: c.contest.slug, pricePerVote: c.contest.pricePerVote, endsAt: c.contest.endsAt } });
+  const body = await cached('p:' + q.params.id, async () => { const c = await prisma.contestant.findUnique({ where: { id: q.params.id }, include: { contest: { omit }, category: true } });
+    if (!c || c.contest.draft || c.contest.suspended) return null;
+    return { contestant: { id: c.id, name: c.name, bio: c.bio, photoUrl: pic(c), votes: hidden(c.contest) ? 0 : c.votes, category: c.category?.name || null }, contest: { title: c.contest.title, slug: c.contest.slug, pricePerVote: c.contest.pricePerVote, endsAt: c.contest.endsAt } }; });
+  body ? res.json(body) : res.status(404).json({ error: 'Contestant not found' });
 });
 // The 3 live contests getting the most paid votes in the last 24 hours (cached for a minute). Counts are hidden when the organizer hides the ranking.
 let trend = { at: 0, list: [] };
@@ -46,9 +56,14 @@ r.get('/voting/photo/:id', async (q, res) => {
 r.get('/voting/:id/banner', async (q, res) => {
   const c = await prisma.contest.findUnique({ where: { id: q.params.id }, select: { banner: true } });
   const m = c?.banner?.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/); if (!m) return res.sendStatus(404);
+  res.set('Cache-Control', 'public, max-age=300');
   res.set({ 'Content-Type': m[1], 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(Buffer.from(m[2], 'base64'));
 });
-r.get('/voting/:slug', async (q, res) => { const c = await prisma.contest.findUnique({ where: { slug: q.params.slug }, omit, include: inc }); c && !c.draft && !c.suspended ? res.json({ contest: full(c) }) : res.status(404).json({ error: 'Event not found' }); });
+r.get('/voting/:slug', async (q, res) => {
+  const contest = await cached('c:' + q.params.slug, async () => { const c = await prisma.contest.findUnique({ where: { slug: q.params.slug }, omit, include: slim });
+    if (!c || c.draft || c.suspended) return null; c.contestants = await withPhotos(c); return full(c); });
+  contest ? res.json({ contest }) : res.status(404).json({ error: 'Event not found' });
+});
 
 const url = z.string().max(150000).regex(/^(https?:\/\/\S{1,490}|data:image\/jpeg;base64,[A-Za-z0-9+/=]+)$/).optional().or(z.literal(''));
 const banner = z.string().regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/).max(400000);
