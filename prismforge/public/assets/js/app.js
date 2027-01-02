@@ -50,7 +50,7 @@ f.onsubmit=async e=>{e.preventDefault();const b=Object.fromEntries(new FormData(
 const r=await fetch('/api/voting',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+LS.prismforge_token},body:JSON.stringify(b)}),d=await r.json();if(!r.ok)throw Error(d.error||'Could not create event');o.remove();toast('Voting event created!');document.dispatchEvent(new Event('pf:event-created'))}catch(x){toast(x.message)}}}
 window.PF={toast,TERMS,FEE,startCreate};
 $('#create-event-btn')?.addEventListener('click',startCreate);
-$$('a[href="organizer.html"].btn').forEach(a=>{if(location.pathname.endsWith('organizer.html'))a.addEventListener('click',e=>{e.preventDefault();startCreate()})});
+$$('a[href="organizer.html"].btn').forEach(a=>{if(/\/organizer(\.html)?$/.test(location.pathname))a.addEventListener('click',e=>{e.preventDefault();startCreate()})});
 })();
 ;(()=>{const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 /* Show/hide password on every password box, including ones drawn later */

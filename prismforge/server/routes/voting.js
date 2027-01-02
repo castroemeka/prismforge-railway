@@ -49,12 +49,14 @@ r.get('/voting/trending', async (_q, res) => {
   res.json({ contests: trend.list });
 });
 r.get('/voting/photo/:id', async (q, res) => {
-  const c = await prisma.contestant.findUnique({ where: { id: q.params.id }, select: { photoUrl: true } });
+  const c = await prisma.contestant.findUnique({ where: { id: q.params.id }, select: { photoUrl: true, contest: { select: { suspended: true } } } });
+  if (c?.contest?.suspended) return res.sendStatus(404);
   const m = c?.photoUrl?.match(/^data:image\/jpeg;base64,(.+)$/); if (!m) return res.sendStatus(404);
   res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=300' }).send(Buffer.from(m[1], 'base64'));
 });
 r.get('/voting/:id/banner', async (q, res) => {
-  const c = await prisma.contest.findUnique({ where: { id: q.params.id }, select: { banner: true } });
+  const c = await prisma.contest.findUnique({ where: { id: q.params.id }, select: { banner: true, suspended: true } });
+  if (c?.suspended) return res.sendStatus(404);
   const m = c?.banner?.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/); if (!m) return res.sendStatus(404);
   res.set('Cache-Control', 'public, max-age=300');
   res.set({ 'Content-Type': m[1], 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(Buffer.from(m[2], 'base64'));

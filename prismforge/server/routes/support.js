@@ -1,5 +1,5 @@
 const r = require('express').Router(); const { z } = require('zod'); const { sendMail, configured } = require('../mail'); const { turnstile } = require('../lib'); const rl = require('express-rate-limit');
-const TO = process.env.SUPPORT_EMAIL || 'prismforge977@gmail.com';
+const TO = process.env.SUPPORT_EMAIL || 'prismforge1@gmail.com';
 const limit = rl.rateLimit({ windowMs: 60 * 60000, limit: 5, message: { error: 'Too many messages. Please try again later.' } });
 const clean = s => s.replace(/[\r\n]+/g, ' ').trim();
 r.post('/support', limit, turnstile, async (req, res) => {

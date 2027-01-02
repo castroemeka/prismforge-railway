@@ -1,7 +1,7 @@
 (()=>{'use strict';
 const T=localStorage.prismforge_token;if(!T){location.href='login.html?next=organizer.html';return}
 /* Fill these in to show your WhatsApp and phone on the Contact page (digits only, with country code, e.g. 2348012345678) */
-const SUPPORT={email:'prismforge977@gmail.com',phone:'',whatsapp:''};
+const SUPPORT={email:'prismforge1@gmail.com',phone:'',whatsapp:''};
 const FEE=10,MIN_WD=5000,LS=localStorage,PF=window.PF||{};
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

@@ -27,13 +27,19 @@ app.use('/api/voting', (req, res, next) => ['GET', 'HEAD', 'OPTIONS'].includes(r
 app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } })); // rawBody needed for Paystack webhook signatures
 
 app.get('/api/health', (_q, r) => r.json({ ok: true, app: 'Prismforge' }));
-app.get('/api/config', (_q, r) => r.json({ serviceChargePercent: Number(process.env.SERVICE_CHARGE_PERCENT || 10), termsVersion: '2026-12', turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '' }));
+app.get('/api/config', (_q, r) => r.json({ serviceChargePercent: Number(process.env.SERVICE_CHARGE_PERCENT || 10), termsVersion: '2026-12', smsReset: require('./otp').smsOn(), turnstileSiteKey: process.env.TURNSTILE_SITE_KEY || '' }));
 
-['auth','events','voting','payments','payouts','tickets','support'].forEach(n => app.use('/api', require('./routes/' + n)));
+['auth','events','voting','account','payments','payouts','tickets','support'].forEach(n => app.use('/api', require('./routes/' + n)));
 app.use('/api', require('./routes/ai'));      // /translate and /assistant
 app.use('/api/admin', require('./routes/admin'));
 
-app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: (res, f) => res.set('Cache-Control', f.endsWith('.html') ? 'no-cache' : 'public, max-age=300') })); // pages always fresh; scripts, styles and images cached 5 minutes at Cloudflare
+// Clean addresses: /login serves login.html, and old .html links are forwarded (the ?query is kept)
+app.use((req, res, next) => {
+  if (!['GET', 'HEAD'].includes(req.method) || !req.path.endsWith('.html')) return next();
+  const clean = req.path.slice(0, -5).replace(/\/index$/, '/').replace(/^[\/\\]+/, '/'); // never redirects off this site
+  res.redirect(301, clean + req.originalUrl.slice(req.path.length));
+});
+app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'], setHeaders: (res, f) => res.set('Cache-Control', f.endsWith('.html') ? 'no-cache' : 'public, max-age=300') })); // pages always fresh; scripts, styles and images cached 5 minutes at Cloudflare
 app.use('/api', (_q, r) => r.status(404).json({ error: 'Not found' }));
 // Errors come back as JSON so the page can show the reason (e.g. Paystack's own message)
 app.use((err, _q, res, _n) => { console.error(err); const s = err.status || 500; res.status(s).json({ error: s === 500 ? 'Something went wrong' : err.message }); });

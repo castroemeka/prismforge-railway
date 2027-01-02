@@ -93,4 +93,5 @@ r.post('/admin/withdrawals/:id/:action', admin, async (q, res) => {
 });
 
 r.sync = sync;
+r.balance = balance;
 module.exports = r;

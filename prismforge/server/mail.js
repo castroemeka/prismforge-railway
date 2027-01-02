@@ -6,7 +6,9 @@ async function sendMail({ to, subject, text, replyTo }) {
   if (process.env.RESEND_API_KEY) {
     const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject, text, ...(replyTo && { reply_to: replyTo }) }) });
-    if (!r.ok) throw new Error('Email service refused the message (' + r.status + ')');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Email service refused the message (' + r.status + ') ' + (d.message || ''));
+    console.log('Email accepted by Resend, id', d.id, 'to', to); // search this id in Resend to see if it was delivered
     return;
   }
   const port = Number(process.env.SMTP_PORT || 465);
